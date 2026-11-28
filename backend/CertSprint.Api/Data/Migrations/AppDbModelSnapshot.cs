@@ -93,6 +93,9 @@ namespace CertSprint.Api.Data.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("longtext");
 
+                    b.Property<int>("Priority")
+                        .HasColumnType("int");
+
                     b.Property<string>("Provider")
                         .HasColumnType("longtext");
 
@@ -238,6 +241,9 @@ namespace CertSprint.Api.Data.Migrations
 
                     b.Property<DateOnly?>("EndDate")
                         .HasColumnType("date");
+
+                    b.Property<bool>("IsManual")
+                        .HasColumnType("tinyint(1)");
 
                     b.Property<bool>("IsSkipped")
                         .HasColumnType("tinyint(1)");

@@ -10,7 +10,8 @@ Skornya mereplikasi rumus workbook "Sertifikasi Gratis Worth Dipelajari" (Skor W
   - Task hari ini & besok, dengan 1-klik reschedule ke hari Buffer.
   - Top 5 "Ambil sekarang".
 - **Master Sertifikasi:**
-  - Search & filter (Gratis/Berbayar, Kategori, Status).
+  - Search & filter (Gratis/Berbayar, Kategori, Provider, Status, Prioritas).
+  - Prioritas P1 Kebut / P2 Berikutnya / P3 Nanti: urutan teratas di list dan Top 5 dashboard.
   - Ubah status 1-klik.
   - Modal tambah/edit.
 - **Roadmap & LinkedIn:** accordion per bulan, checklist Headline / Post / GitHub, daftar voucher & sponsor.
@@ -91,6 +92,7 @@ Semua endpoint `/api/*` (kecuali `/api/health`) butuh header `X-App-Password`.
 | POST | `/api/certs/bulk` | upsert banyak sertifikasi sekaligus berdasarkan `name` (untuk AI/script) |
 | GET | `/api/sprints` · PUT `/api/sprints/{id}` | sprint harian |
 | POST | `/api/sprints/{id}/reschedule` | pindahkan task ke hari Buffer terdekat |
+| POST | `/api/sprints/bulk` | upsert sprint per tanggal `[{date, targetHours, taskSummary, linkedInAction?, notes?, status?}]` |
 | GET | `/api/roadmap` | per bulan: item, target skor, checklist LinkedIn, voucher |
 | PUT | `/api/plans/{id}` · `/api/linkedin/{id}` · `/api/vouchers/{id}` | skip item / checklist / status voucher |
 | GET/PUT | `/api/config` | bobot skor & `IsOracleFree` |
@@ -105,9 +107,11 @@ curl -X POST http://HOST:8080/api/certs/bulk \
   -d '[{"name":"Contoh Cert","category":"AI – Umum","provider":"Vendor","url":"https://example.com",
         "credentialType":"Badge","costText":"Gratis","costFactor":1,"estimatedHours":4,
         "credentialValue":3,"relevance":4,"expiryRisk":1,"recruiterDemand":3,"verificationFactor":0.6,
-        "status":"Belum","whyWorth":"…","notes":"…"}]'
+        "status":"Belum","priority":1,"whyWorth":"…","notes":"…"}]'
 ```
-Batas nilai: credentialValue/relevance/recruiterDemand 1–5, expiryRisk 0–5, costFactor & verificationFactor 0–1, estimatedHours > 0, status salah satu dari `Belum|InProgress|Done|Skipped|Retired`.
+Batas nilai: credentialValue/relevance/recruiterDemand 1–5, expiryRisk 0–5, costFactor & verificationFactor 0–1, estimatedHours > 0, status salah satu dari `Belum|InProgress|Done|Skipped|Retired`, priority 0–3 (opsional; kalau tidak dikirim, nilai lama dipertahankan).
+
+Kepemilikan data saat re-import Excel: `Priority` dan rencana dari API (`IsManual`) tetap aman. **Sprint Harian ditimpa per tanggal** oleh isi sheet, jadi kalau sprint diubah di app, Export dulu dan pakai file hasil export sebagai master.
 Data lain (rencana bulanan, sprint, LinkedIn, voucher) bisa diisi AI lewat file .xlsx dengan format sheet yang sama, lalu `POST /api/import/excel`.
 
 ## Rumus (dari workbook)

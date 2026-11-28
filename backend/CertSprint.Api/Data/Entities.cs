@@ -42,6 +42,8 @@ public class Certification
     public string? WhyWorth { get; set; }
     public string? Notes { get; set; }
     public int SortOrder { get; set; }
+    /// <summary>0 = tanpa prioritas, 1 = kebut sekarang, 2 = berikutnya, 3 = nanti. App-owned; import hanya menimpa bila kolom Prioritas terisi.</summary>
+    public int Priority { get; set; }
 }
 
 public class MonthlyPlan
@@ -59,6 +61,8 @@ public class MonthlyPlan
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
     public string? Notes { get; set; }
+    /// <summary>Added via API/AI; Excel re-import never deletes it.</summary>
+    public bool IsManual { get; set; }
 }
 
 public class DailySprint

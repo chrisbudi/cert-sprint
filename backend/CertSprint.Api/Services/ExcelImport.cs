@@ -86,6 +86,7 @@ public static partial class ExcelImport
                 c.WhyWorth = Text(row, h, "Kenapa");
                 c.Notes = Text(row, h, "Catatan");
                 c.Status = MergeStatus(c.Status, MapCertStatus(Text(row, h, "Status Saya")));
+                if (Num(row, h, "Prioritas") is { } pr && pr is >= 0 and <= 3) c.Priority = (int)pr;
                 Count(res, "Certifications");
             }
         }
@@ -100,6 +101,7 @@ public static partial class ExcelImport
             }
             if (Header(rb, "Nama", "No Bulan") is { } ph)
             {
+                var seen = new HashSet<MonthlyPlan>();
                 foreach (var row in Rows(rb, ph, "Nama"))
                 {
                     var name = Text(row, ph, "Nama")!;
@@ -122,7 +124,16 @@ public static partial class ExcelImport
                     plan.Notes = Text(row, ph, "Catatan");
                     // Oracle "SKIP" comes from the C3 toggle formula; that is handled by IsOracleFree, not persisted.
                     plan.IsSkipped = (Text(row, ph, "Status Rencana") ?? "").StartsWith("SKIP", StringComparison.OrdinalIgnoreCase) && !Scoring.IsOracleFreeItem(cert);
+                    plan.IsManual = false; // now owned by the sheet
+                    seen.Add(plan);
                     Count(res, "MonthlyPlans");
+                }
+                // The sheet owns Excel-sourced plans: rows no longer in it are removed. Plans added via API (IsManual) stay.
+                foreach (var stale in plans.Where(p => !seen.Contains(p) && !p.IsManual).ToList())
+                {
+                    db.MonthlyPlans.Remove(stale);
+                    plans.Remove(stale);
+                    Count(res, "MonthlyPlansRemoved");
                 }
             }
         }
@@ -206,7 +217,7 @@ public static partial class ExcelImport
             }
         }
 
-        foreach (var name in new[] { "Berbayar (Nanti)", "Rekomendasi", "Perbandingan DevOps" })
+        foreach (var name in new[] { "Berbayar (Nanti)", "Rekomendasi", "Perbandingan DevOps", "Jalur AI" })
             if (wb.TryGetWorksheet(name, out _)) res.Warnings.Add($"{name}: sheet turunan, dihitung ulang dari Daftar Worth (tidak diimpor)");
 
         await db.SaveChangesAsync(); // single implicit transaction

@@ -8,17 +8,23 @@ const q = ref('')
 const cost = ref('')
 const category = ref('')
 const status = ref('')
+const provider = ref('')
+const prio = ref('')
+const PRIO = { 1: 'P1 Kebut', 2: 'P2 Berikutnya', 3: 'P3 Nanti' }
 const dialog = ref(null)
 const form = ref({})
 
 const categories = computed(() => [...new Set(certs.value.map((c) => c.category).filter(Boolean))].sort())
+const providers = computed(() => [...new Set(certs.value.map((c) => c.provider).filter(Boolean))].sort())
 const rows = computed(() => {
   const s = q.value.trim().toLowerCase()
   return certs.value.filter((c) =>
     (!s || `${c.name} ${c.provider} ${c.category}`.toLowerCase().includes(s)) &&
     (!cost.value || (cost.value === 'free') === c.isFree) &&
     (!category.value || c.category === category.value) &&
-    (!status.value || c.effectiveStatus === status.value))
+    (!provider.value || c.provider === provider.value) &&
+    (!status.value || c.effectiveStatus === status.value) &&
+    (!prio.value || (prio.value === 'any' ? c.priority > 0 : String(c.priority) === prio.value)))
 })
 
 const load = async () => (certs.value = await api('/certs'))
@@ -31,7 +37,7 @@ async function nextStatus(c) {
 
 const blank = () => ({
   name: '', category: '', provider: '', url: '', credentialType: '', costText: 'Gratis', costFactor: 1, estimatedHours: 1,
-  credentialValue: 3, relevance: 3, expiryRisk: 0, recruiterDemand: 3, verificationFactor: 0.6, status: 'Belum', whyWorth: '', notes: '',
+  credentialValue: 3, relevance: 3, expiryRisk: 0, recruiterDemand: 3, verificationFactor: 0.6, status: 'Belum', priority: 0, whyWorth: '', notes: '',
 })
 function open(c) {
   form.value = c ? { ...c } : blank()
@@ -39,7 +45,7 @@ function open(c) {
 }
 async function save() {
   const body = { ...form.value }
-  for (const k of ['costFactor', 'estimatedHours', 'credentialValue', 'relevance', 'expiryRisk', 'recruiterDemand', 'verificationFactor']) body[k] = Number(body[k])
+  for (const k of ['costFactor', 'estimatedHours', 'credentialValue', 'relevance', 'expiryRisk', 'recruiterDemand', 'verificationFactor', 'priority']) body[k] = Number(body[k])
   await api(form.value.id ? `/certs/${form.value.id}` : '/certs', { method: form.value.id ? 'PUT' : 'POST', body })
   dialog.value.close()
   toast('Tersimpan')
@@ -59,10 +65,12 @@ onMounted(load)
   <div class="grid gap-4">
     <div class="flex flex-col md:flex-row gap-2">
       <input v-model="q" type="search" class="input w-full md:flex-1" placeholder="Cari nama / provider…" />
-      <div class="grid grid-cols-3 md:flex gap-2">
+      <div class="grid grid-cols-2 md:flex gap-2">
         <select v-model="cost" class="select w-full md:w-auto min-w-0"><option value="">Semua biaya</option><option value="free">Gratis</option><option value="paid">Berbayar</option></select>
         <select v-model="category" class="select w-full md:w-auto min-w-0"><option value="">Semua kategori</option><option v-for="k in categories" :key="k">{{ k }}</option></select>
+        <select v-model="provider" class="select w-full md:w-auto min-w-0"><option value="">Semua provider</option><option v-for="k in providers" :key="k">{{ k }}</option></select>
         <select v-model="status" class="select w-full md:w-auto min-w-0"><option value="">Semua status</option><option v-for="s in STATUSES" :key="s">{{ s }}</option></select>
+        <select v-model="prio" class="select w-full md:w-auto min-w-0"><option value="">Semua prioritas</option><option value="any">Ada prioritas</option><option v-for="(l, k) in PRIO" :key="k" :value="k">{{ l }}</option></select>
       </div>
       <button class="btn btn-primary" @click="open()">+ Tambah</button>
     </div>
@@ -75,6 +83,7 @@ onMounted(load)
             <div class="flex items-center gap-2 flex-wrap">
               <a v-if="c.url" :href="c.url" target="_blank" rel="noopener" class="link link-hover font-medium">{{ c.name }}</a>
               <span v-else class="font-medium">{{ c.name }}</span>
+              <span v-if="c.priority" class="badge badge-sm" :class="c.priority === 1 ? 'badge-error' : c.priority === 2 ? 'badge-warning' : 'badge-ghost'">{{ PRIO[c.priority] }}</span>
               <span class="badge badge-sm" :class="c.isFree ? 'badge-success badge-outline' : 'badge-warning badge-outline'">{{ c.isFree ? 'Gratis' : c.costText || 'Berbayar' }}</span>
             </div>
             <div class="text-xs opacity-70">
@@ -111,6 +120,7 @@ onMounted(load)
           <label class="floating-label"><span>Demand Recruiter (1-5)</span><input v-model="form.recruiterDemand" type="number" min="1" max="5" class="input w-full" required /></label>
           <label class="floating-label"><span>Verifikasi (0-1)</span><input v-model="form.verificationFactor" type="number" step="0.1" min="0" max="1" class="input w-full" required /></label>
           <label class="floating-label"><span>Status</span><select v-model="form.status" class="select w-full"><option v-for="s in STATUSES" :key="s">{{ s }}</option></select></label>
+          <label class="floating-label"><span>Prioritas</span><select v-model.number="form.priority" class="select w-full"><option :value="0">Tanpa prioritas</option><option v-for="(l, k) in PRIO" :key="k" :value="Number(k)">{{ l }}</option></select></label>
         </div>
         <textarea v-model="form.whyWorth" class="textarea w-full" placeholder="Kenapa worth" rows="2" />
         <textarea v-model="form.notes" class="textarea w-full" placeholder="Catatan" rows="2" />

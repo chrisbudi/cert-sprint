@@ -79,12 +79,20 @@ api.MapGet("/health", () => Results.Ok(new { ok = true }));
 api.MapPost("/auth/check", () => Results.Ok(new { ok = true }));
 
 // ---------------- Dashboard ----------------
-api.MapGet("/dashboard", async (AppDb db) =>
+api.MapGet("/dashboard", async (AppDb db, int? month) =>
 {
     var (cfg, certs, plans) = await Load(db);
     var scores = Scoring.ScoreAll(certs, cfg);
     var today = Today();
-    var month = Scoring.CurrentMonth(plans, today);
+    var currentMonth = Scoring.CurrentMonth(plans, today);
+    var monthList = plans.GroupBy(p => p.MonthIndex).OrderBy(g => g.Key).Select(g => new
+    {
+        index = g.Key,
+        label = g.Key >= Scoring.OptionalMonth ? "Opsional" : $"Bulan {g.Key}",
+        period = g.First().PeriodLabel,
+    }).ToList();
+    if (month is null || !monthList.Any(m => m.index == month)) month = currentMonth;
+    var monthPlans = plans.Where(p => p.MonthIndex == month && !Scoring.PlanSkipped(p, cfg)).ToList();
     var weekStart = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
     var week = await db.DailySprints.Where(s => s.Date >= weekStart && s.Date < weekStart.AddDays(7)).ToListAsync();
     var days = await db.DailySprints.Where(s => s.Date == today || s.Date == today.AddDays(1)).OrderBy(s => s.Date).ToListAsync();
@@ -94,15 +102,26 @@ api.MapGet("/dashboard", async (AppDb db) =>
     var logOptions = certs.Where(c => active.Contains(scores[c.Id].EffectiveStatus)
                                       && (monthCertIds.Contains(c.Id) || c.Status == CertStatus.InProgress))
         .Select(c => Dto(c, scores[c.Id])).ToList();
-    var top5 = certs.Where(c => scores[c.Id].Recommendation == "1. Ambil sekarang" && scores[c.Id].EffectiveStatus != CertStatus.Done)
-        .OrderBy(c => scores[c.Id].RankFree).Take(5).Select(c => Dto(c, scores[c.Id])).ToList();
+    // Prioritas manual (1–3) dulu, sisanya diisi "Ambil sekarang" menurut rank.
+    var top5 = certs.Where(c => (c.Priority > 0 || scores[c.Id].Recommendation == "1. Ambil sekarang")
+                                && scores[c.Id].EffectiveStatus is not (CertStatus.Done or CertStatus.Skipped or CertStatus.Retired))
+        .OrderBy(c => c.Priority > 0 ? c.Priority : 9).ThenBy(c => scores[c.Id].RankFree ?? int.MaxValue).ThenBy(c => c.SortOrder).Take(5).Select(c => Dto(c, scores[c.Id])).ToList();
 
     return Results.Ok(new
     {
         today,
-        currentMonth = month,
+        currentMonth,
+        selectedMonth = month,
+        months = monthList,
+        monthSummary = new
+        {
+            items = monthPlans.Count,
+            done = monthPlans.Count(p => p.Certification!.Status == CertStatus.Done),
+            plannedHours = monthPlans.Sum(p => p.PlannedHours),
+            loggedHours = Math.Round(monthPlans.Sum(p => p.Certification!.ActualHoursLogged), 2),
+        },
         currentProfile = Scoring.CurrentProfile(certs, plans, cfg),
-        targetProfile = Scoring.PlannedProfile(plans, month, cfg),
+        targetProfile = Scoring.PlannedProfile(plans, month.Value, cfg),
         week = new { start = weekStart, targetHours = week.Sum(s => s.TargetHours), actualHours = week.Sum(s => s.ActualHours) },
         days,
         logOptions,
@@ -131,7 +150,7 @@ api.MapGet("/certs", async (AppDb db) =>
 {
     var (cfg, certs, _) = await Load(db);
     var scores = Scoring.ScoreAll(certs, cfg);
-    return Results.Ok(certs.OrderByDescending(c => scores[c.Id].Worth).ThenBy(c => c.SortOrder).Select(c => Dto(c, scores[c.Id])));
+    return Results.Ok(certs.OrderBy(c => c.Priority > 0 ? c.Priority : 9).ThenByDescending(c => scores[c.Id].Worth).ThenBy(c => c.SortOrder).Select(c => Dto(c, scores[c.Id])));
 });
 
 api.MapPost("/certs", async (AppDb db, CertInput input) =>
@@ -207,8 +226,35 @@ api.MapPut("/sprints/{id:int}", async (AppDb db, int id, SprintInput input) =>
     s.TargetHours = input.TargetHours;
     s.TaskSummary = Trim(input.TaskSummary, 4000) ?? "";
     s.Notes = Trim(input.Notes, 4000);
+    if (input.LinkedInAction is not null) s.LinkedInAction = Trim(input.LinkedInAction, 4000);
     await db.SaveChangesAsync();
     return Results.Ok(s);
+});
+
+// Upsert sprint per tanggal (untuk AI/script). Actual hours yang sudah tercatat tidak disentuh.
+api.MapPost("/sprints/bulk", async (AppDb db, List<SprintUpsert> inputs) =>
+{
+    if (inputs is not { Count: > 0 and <= 500 }) return Bad("Kirim 1–500 item");
+    string[] days = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+    var existing = await db.DailySprints.ToDictionaryAsync(x => x.Date);
+    int created = 0, updated = 0;
+    foreach (var (input, i) in inputs.Select((x, i) => (x, i)))
+    {
+        var status = input.Status ?? SprintStatus.Belum;
+        if (!SprintStatus.All.Contains(status)) return Bad($"Item {i}: status tidak valid");
+        if (input.TargetHours is < 0 or > 24) return Bad($"Item {i}: jam harus 0–24");
+        if (string.IsNullOrWhiteSpace(input.TaskSummary)) return Bad($"Item {i}: taskSummary wajib");
+        if (!existing.TryGetValue(input.Date, out var sp)) { db.DailySprints.Add(existing[input.Date] = sp = new DailySprint { Date = input.Date }); created++; }
+        else updated++;
+        sp.DayName = days[(int)input.Date.DayOfWeek];
+        sp.TargetHours = input.TargetHours;
+        sp.TaskSummary = Trim(input.TaskSummary, 4000)!;
+        sp.LinkedInAction = Trim(input.LinkedInAction, 4000);
+        sp.Notes = Trim(input.Notes, 4000);
+        sp.Status = status;
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { created, updated });
 });
 
 api.MapPost("/sprints/{id:int}/reschedule", async (AppDb db, int id) =>
@@ -262,6 +308,42 @@ api.MapPut("/plans/{id:int}", async (AppDb db, int id, PlanInput input) =>
     p.IsSkipped = input.IsSkipped;
     await db.SaveChangesAsync();
     return Results.Ok(p);
+});
+
+// Bulk plan upsert (AI / script): one plan slot per certification; sending another month moves it.
+api.MapPost("/plans/bulk", async (AppDb db, List<PlanUpsert> inputs) =>
+{
+    if (inputs.Count is 0 or > 500) return Bad("Kirim 1–500 item");
+    var certs = await db.Certifications.ToDictionaryAsync(c => c.Name, StringComparer.OrdinalIgnoreCase);
+    var plans = await db.MonthlyPlans.ToListAsync();
+    var periods = plans.GroupBy(p => p.MonthIndex).ToDictionary(g => g.Key, g => g.First());
+    int created = 0, updated = 0;
+    foreach (var (input, i) in inputs.Select((x, i) => (x, i)))
+    {
+        if (!certs.TryGetValue(input.CertName?.Trim() ?? "", out var cert)) return Bad($"Item {i}: sertifikasi '{input.CertName}' belum ada (buat dulu via /api/certs/bulk)");
+        if (input.MonthIndex is < 1 or > Scoring.OptionalMonth) return Bad($"Item {i}: monthIndex harus 1–{Scoring.OptionalMonth}");
+        if (input.PlannedHours is < 0 or > 1000) return Bad($"Item {i}: plannedHours tidak valid");
+        foreach (var a in new[] { input.PrimaryArea, input.SecondaryArea })
+            if (!string.IsNullOrEmpty(a) && !Scoring.Areas.Contains(a)) return Bad($"Item {i}: area '{a}' tidak dikenal ({string.Join(", ", Scoring.Areas)})");
+
+        var mine = plans.Where(p => p.CertificationId == cert.Id).ToList();
+        var plan = mine.FirstOrDefault(p => p.MonthIndex == input.MonthIndex) ?? mine.FirstOrDefault();
+        db.MonthlyPlans.RemoveRange(mine.Where(p => p != plan));
+        if (plan is null) { db.MonthlyPlans.Add(plan = new MonthlyPlan { CertificationId = cert.Id }); plans.Add(plan); created++; } else updated++;
+        plan.MonthIndex = input.MonthIndex;
+        if (periods.TryGetValue(input.MonthIndex, out var refPlan) && refPlan != plan)
+            (plan.PeriodLabel, plan.StartDate, plan.EndDate) = (refPlan.PeriodLabel, refPlan.StartDate, refPlan.EndDate);
+        else if (input.MonthIndex == Scoring.OptionalMonth) plan.PeriodLabel = "Kalau ada waktu luang";
+        plan.WeekLabel = Trim(input.WeekLabel, 128);
+        plan.PlannedHours = input.PlannedHours ?? cert.EstimatedHours;
+        plan.PrimaryArea = Trim(input.PrimaryArea, 64);
+        plan.SecondaryArea = Trim(input.SecondaryArea, 64);
+        plan.Notes = Trim(input.Notes, 4000);
+        plan.IsSkipped = input.IsSkipped;
+        plan.IsManual = true;
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { created, updated });
 });
 
 api.MapPut("/linkedin/{id:int}", async (AppDb db, int id, MilestoneInput input) =>
@@ -357,18 +439,20 @@ static object Dto(Certification c, CertScore s) => new
 {
     c.Id, c.Name, c.Category, c.Provider, c.Url, c.CredentialType, c.IsFree, c.CostText, c.CostFactor, c.EstimatedHours,
     c.ActualHoursLogged, c.CredentialValue, c.Relevance, c.ExpiryRisk, c.RecruiterDemand, c.VerificationFactor, c.Status,
-    c.WhyWorth, c.Notes, s.Worth, s.LinkedIn, s.RankFree, s.Recommendation, s.EffectiveStatus,
+    c.WhyWorth, c.Notes, c.Priority, s.Worth, s.LinkedIn, s.RankFree, s.Recommendation, s.EffectiveStatus,
 };
 
 record LogRequest(int CertificationId, double Hours);
-record SprintInput(string Status, double ActualHours, double TargetHours, string? TaskSummary, string? Notes);
+record SprintInput(string Status, double ActualHours, double TargetHours, string? TaskSummary, string? Notes, string? LinkedInAction = null);
 record PlanInput(bool IsSkipped);
+record SprintUpsert(DateOnly Date, double TargetHours, string TaskSummary, string? LinkedInAction, string? Notes, string? Status = null);
+record PlanUpsert(string CertName, int MonthIndex, string? WeekLabel, double? PlannedHours, string? PrimaryArea, string? SecondaryArea, string? Notes, bool IsSkipped = false);
 record MilestoneInput(bool HeadlineDone, bool PostDone, bool RepoDone, bool? IsDone);
 record VoucherInput(string? Status);
 
 record CertInput(string Name, string? Category, string? Provider, string? Url, string? CredentialType, string? CostText,
     double CostFactor, double EstimatedHours, int CredentialValue, int Relevance, int ExpiryRisk, int RecruiterDemand,
-    double VerificationFactor, string Status, string? WhyWorth, string? Notes)
+    double VerificationFactor, string Status, string? WhyWorth, string? Notes, int? Priority = null)
 {
     public string? Validate()
     {
@@ -378,6 +462,7 @@ record CertInput(string Name, string? Category, string? Provider, string? Url, s
         if (CostFactor is < 0 or > 1 || VerificationFactor is < 0 or > 1) return "Faktor Biaya / Verifikasi harus 0–1";
         if (EstimatedHours is <= 0 or > 10_000) return "Estimasi jam harus > 0";
         if (!CertStatus.All.Contains(Status)) return "Status tidak valid";
+        if (Priority is < 0 or > 3) return "Prioritas harus 0–3";
         if (Url is { Length: > 0 } u && (u.Length > 1024 || !(u.StartsWith("https://") || u.StartsWith("http://")))) return "URL harus http(s)";
         return null;
     }
@@ -388,5 +473,6 @@ record CertInput(string Name, string? Category, string? Provider, string? Url, s
         c.CredentialType = CredentialType; c.CostText = CostText; c.CostFactor = CostFactor; c.IsFree = CostFactor >= 1;
         c.EstimatedHours = EstimatedHours; c.CredentialValue = CredentialValue; c.Relevance = Relevance; c.ExpiryRisk = ExpiryRisk;
         c.RecruiterDemand = RecruiterDemand; c.VerificationFactor = VerificationFactor; c.Status = Status; c.WhyWorth = WhyWorth; c.Notes = Notes;
+        if (Priority is { } p) c.Priority = p; // null = tidak diubah (bulk AI aman)
     }
 }

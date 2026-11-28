@@ -18,10 +18,10 @@ public static class ExcelExport
 
         Table(wb, "Daftar Worth", ["Kategori", "Nama", "Provider", "Link", "Kredensial", "Biaya", "Estimasi Jam", "Nilai Kredensial (1-5)",
             "Relevansi untuk Target (1-5)", "Faktor Biaya (0-1)", "Risiko Hilang (0-5)", "Skor Worth", "Status Saya", "Kenapa worth / tidak",
-            "Catatan", "Demand Recruiter (1-5)", "Verifikasi (0-1)", "Skor LinkedIn (0-10)", "Rekomendasi", "Jam Aktual"],
+            "Catatan", "Demand Recruiter (1-5)", "Verifikasi (0-1)", "Skor LinkedIn (0-10)", "Rekomendasi", "Jam Aktual", "Prioritas (0-3)"],
             certs.Where(c => c.Status != CertStatus.Retired).Select(c => new object?[] { c.Category, c.Name, c.Provider, c.Url, c.CredentialType, c.CostText,
                 c.EstimatedHours, c.CredentialValue, c.Relevance, c.CostFactor, c.ExpiryRisk, scores[c.Id].Worth, c.Status, c.WhyWorth, c.Notes,
-                c.RecruiterDemand, c.VerificationFactor, scores[c.Id].LinkedIn, scores[c.Id].Recommendation, c.ActualHoursLogged }));
+                c.RecruiterDemand, c.VerificationFactor, scores[c.Id].LinkedIn, scores[c.Id].Recommendation, c.ActualHoursLogged, c.Priority }));
 
         var rb = Table(wb, "Rencana Bulanan", ["Bulan", "Periode", "Minggu", "Nama", "Kategori", "Jam", "Skor LinkedIn", "Link", "Status Rencana",
             "Status Saya", "Catatan", "No Bulan", "Area Utama", "Area Kedua"],

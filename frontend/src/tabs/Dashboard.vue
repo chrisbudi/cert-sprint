@@ -17,8 +17,12 @@ const elapsedText = computed(() => {
   return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':')
 })
 
+const MONTH_KEY = 'certsprint.dashboardMonth'
+const month = ref(localStorage.getItem(MONTH_KEY) || '') // '' = bulan berjalan
+const monthLabel = computed(() => d.value?.months.find((m) => m.index === d.value.selectedMonth)?.label ?? `Bulan ${d.value?.selectedMonth}`)
+
 async function load() {
-  d.value = await api('/dashboard')
+  d.value = await api('/dashboard' + (month.value ? `?month=${month.value}` : ''))
   if (!d.value.logOptions.some((c) => String(c.id) === String(certId.value))) certId.value = d.value.logOptions[0]?.id ?? ''
 }
 
@@ -31,6 +35,12 @@ function toggleStopwatch() {
     startedAt.value = Date.now()
     localStorage.setItem(SW, String(startedAt.value))
   }
+}
+
+function changeMonth() {
+  if (month.value) localStorage.setItem(MONTH_KEY, month.value)
+  else localStorage.removeItem(MONTH_KEY)
+  load()
 }
 
 async function log() {
@@ -66,13 +76,27 @@ onUnmounted(() => clearInterval(timer))
 <template>
   <div v-if="!d" class="flex justify-center p-10"><span class="loading loading-spinner loading-lg" /></div>
   <div v-else class="grid gap-4">
+    <!-- Month filter -->
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="text-sm opacity-70">Bulan:</span>
+      <select v-model="month" class="select select-sm w-full sm:w-auto" @change="changeMonth">
+        <option value="">Bulan berjalan (Bulan {{ d.currentMonth }})</option>
+        <option v-for="m in d.months" :key="m.index" :value="String(m.index)">{{ m.label }} · {{ m.period }}</option>
+      </select>
+      <span class="text-sm opacity-70">
+        {{ d.monthSummary.done }}/{{ d.monthSummary.items }} item selesai ·
+        {{ fmt(d.monthSummary.loggedHours, 2) }}/{{ fmt(d.monthSummary.plannedHours) }} jam
+      </span>
+      <progress class="progress progress-success w-full" :value="pct(d.monthSummary.loggedHours, d.monthSummary.plannedHours)" max="100" />
+    </div>
+
     <!-- Quick Log Bar -->
     <div class="card bg-base-100 shadow-sm">
       <div class="card-body p-4 gap-3">
         <h2 class="font-semibold">Quick Log</h2>
         <div class="flex flex-col md:flex-row gap-2">
           <select v-model="certId" class="select w-full md:flex-1">
-            <option v-if="!d.logOptions.length" value="" disabled>Tidak ada sertifikasi aktif bulan ini</option>
+            <option v-if="!d.logOptions.length" value="" disabled>Tidak ada sertifikasi aktif di {{ monthLabel }}</option>
             <option v-for="c in d.logOptions" :key="c.id" :value="c.id">
               {{ c.name }} ({{ fmt(c.actualHoursLogged, 2) }}/{{ fmt(c.estimatedHours) }} j)
             </option>
@@ -101,7 +125,7 @@ onUnmounted(() => clearInterval(timer))
       </div>
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-4">
-          <div class="text-sm opacity-70">Target Bulan {{ d.currentMonth }}</div>
+          <div class="text-sm opacity-70">Target {{ monthLabel }}</div>
           <div class="text-4xl font-bold">{{ fmt(d.targetProfile.score) }}</div>
           <progress class="progress progress-secondary" :value="d.currentProfile.score" :max="d.targetProfile.score" />
           <div class="text-xs opacity-70">
@@ -147,10 +171,10 @@ onUnmounted(() => clearInterval(timer))
       <!-- Top 5 -->
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body p-4 gap-2">
-          <h2 class="font-semibold">Top 5 "Ambil sekarang"</h2>
+          <h2 class="font-semibold">Top 5 prioritas</h2>
           <p v-if="!d.top5.length" class="opacity-60 text-sm">Semua sudah selesai 👏</p>
           <div v-for="c in d.top5" :key="c.id" class="flex items-center gap-3 py-1">
-            <span class="badge badge-primary badge-sm">#{{ c.rankFree }}</span>
+            <span class="badge badge-sm" :class="c.priority === 1 ? 'badge-error' : c.priority ? 'badge-warning' : 'badge-primary'">{{ c.priority ? 'P' + c.priority : '#' + c.rankFree }}</span>
             <div class="flex-1 min-w-0">
               <a v-if="c.url" :href="c.url" target="_blank" rel="noopener" class="link link-hover font-medium block truncate">{{ c.name }}</a>
               <span v-else class="font-medium block truncate">{{ c.name }}</span>
