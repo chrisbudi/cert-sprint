@@ -1,0 +1,14 @@
+# Reverse proxy lokal: routing berdasarkan host. Tambah blok baru untuk app lain.
+{
+	auto_https off
+}
+
+http://{$APP_HOST:cert-sprint.local} {
+	encode gzip
+	reverse_proxy app:8080
+}
+
+# Host lain yang belum didaftarkan
+http:// {
+	respond "Host tidak dikenal" 404
+}

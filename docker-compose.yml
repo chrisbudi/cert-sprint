@@ -1,0 +1,62 @@
+services:
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    command: ["--innodb-buffer-pool-size=256M", "--max-connections=50", "--performance-schema=OFF", "--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:-certsprint}
+      MARIADB_USER: ${DB_USER:-certsprint}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD wajib di .env}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?DB_ROOT_PASSWORD wajib di .env}
+      TZ: ${APP_TZ:-Asia/Jakarta}
+    ports:
+      - "127.0.0.1:${DB_PORT:-3307}:3306"   # hanya dari PC ini (DBeaver/HeidiSQL); hapus baris ini kalau tidak perlu
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 512m
+
+  app:
+    build: .
+    image: cert-sprint:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD wajib di .env}
+      APP_TZ: ${APP_TZ:-Asia/Jakarta}
+      TZ: ${APP_TZ:-Asia/Jakarta}
+      ConnectionStrings__Default: Server=db;Port=3306;Database=${DB_NAME:-certsprint};User=${DB_USER:-certsprint};Password=${DB_PASSWORD}
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8787}:8080"   # lokal: 127.0.0.1 (lewat proxy); server: APP_BIND=0.0.0.0
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ok <&3"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    mem_limit: 384m
+
+  proxy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      APP_HOST: ${APP_HOST:-cert-sprint.local}
+    ports:
+      - "127.0.0.1:${PROXY_PORT:-8880}:80"   # Windows: portproxy 127.0.0.2:80 -> 127.0.0.1:8880 (lihat README)
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    mem_limit: 64m
+
+volumes:
+  dbdata:
+  caddydata:
